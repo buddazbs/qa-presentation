@@ -809,8 +809,8 @@
   /* ═════════════════════ QA Package: история версий ═════════════════════
 
      Сохранения идут так же, как на сервере: номер считает nextVersion()
-     по выбранному bump, откат — это не перемотка, а новая версия со
-     старым кодом. В конце цикла второй редактор получает 409. */
+     по выбранному bump, откат переключает HEAD на существующий снимок.
+     В конце цикла второй редактор получает 409. */
   function pkgHistory() {
     const list = $('#pkgVersions');
     const conflict = $('#pkgConflict');
@@ -820,8 +820,8 @@
       { v: '1.0.0', bump: 'create',  note: 'OkPay: подпись md5' },
       { v: '1.0.1', bump: 'patch',   note: 'сортировка ключей' },
       { v: '1.1.0', bump: 'minor',   note: 'utils.randomString' },
-      { v: '2.0.0', bump: 'major',   note: 'класс Client', broken: true },
-      { v: '2.0.1', bump: 'restore', note: 'код из 1.1.0', from: '1.1.0' },
+      { v: '2.0.0', bump: 'major',    note: 'класс Client', broken: true },
+      { v: '1.1.0', bump: 'activate', note: 'снимок снова текущий', activate: true },
     ];
     let timer = null;
 
@@ -837,9 +837,17 @@
         li.classList.remove('is-head', 'is-source');
         li.classList.toggle('is-old', li.dataset.broken === '1');
       });
-      if (step.from) {
-        const src = $(`li[data-v="${step.from}"]`, list);
-        if (src) src.classList.add('is-source');
+      if (step.activate) {
+        const existing = $(`li[data-v="${step.v}"]`, list);
+        if (existing) {
+          const bump = $('em', existing);
+          bump.dataset.bump = step.bump;
+          bump.textContent = step.bump;
+          $('span', existing).textContent = step.note;
+          existing.classList.add('is-head', 'is-source');
+          list.prepend(existing);
+          return;
+        }
       }
       const li = row(step);
       if (step.broken) li.dataset.broken = '1';
@@ -876,12 +884,11 @@
     });
   }
 
-  /* ═════════════════════ Редактор: подсказка vars. ═════════════════════
+  /* ═══════════════ Редактор: подсказки vars., env. и secrets. ═══════════════
 
-     Печатает строку, на `vars.` открывает список ключей колбэка с
-     документацией по рынкам, дофильтровывает и принимает. Потом то же
-     для `secrets.` — там в документации только происхождение, без
-     значения: ровно как в настоящем редакторе. */
+     Печатает строку, на `env.` открывает переменные рынков с документацией,
+     дофильтровывает и принимает. Потом то же для `secrets.` — там BO-alias
+     и имена ключей, но нет значений: ровно как в настоящем редакторе. */
   function ide() {
     const box = $('#ide');
     const lines = $('#ideLines');
@@ -891,15 +898,12 @@
     if (!box || !lines) return;
 
     const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
-    const VARS = ['amount', 'currency', 'transactionId', 'baseUrl', 'callbackUrl'];
-    const SECRETS = ['ps_secretKey'];
+    const ENV = ['baseUrl', 'callbackUrl'];
+    const SECRETS = ['merchantKey'];
     const DOCS = {
-      amount: 'Сумма\nParams · required · default: 100',
-      currency: 'Params\nEmpty on the form — taken from the market:\nBK: RUB',
-      transactionId: 'Transaction\nParams · required',
-      baseUrl: 'Market variable\nBK: https://bk.example.test\nIB: https://ib.example.test',
-      callbackUrl: 'Market variable\nBK: https://bk.example.test/cb',
-      ps_secretKey: 'Ключ ПС\nSecret param',
+      baseUrl: 'Environment variable\nBK: https://bk.example.test\nIB: https://ib.example.test',
+      callbackUrl: 'Environment variable\nBK: https://bk.example.test/cb',
+      merchantKey: 'BO: okpay / merchantKey\ncommon: secretKey\nSecret param',
     };
 
     const STATIC = [
@@ -957,8 +961,8 @@
       stop();
       pop.classList.remove('on');
       render(['  <span class="caret"></span>']);
-      const a = scene(500, 'url: ', 'vars', VARS, 'ba', 'baseUrl', ',', []);
-      const b = scene(a.t + 900, 'sign: ', 'secrets', SECRETS, 'ps', 'ps_secretKey', ',', [a.line]);
+      const a = scene(500, 'url: ', 'env', ENV, 'ba', 'baseUrl', ',', []);
+      const b = scene(a.t + 900, 'sign: ', 'secrets', SECRETS, 'me', 'merchantKey', ',', [a.line]);
       later(b.t + 600, () => render([a.line, b.line, '}<span class="caret"></span>']));
       later(b.t + 3600, play);
     }
@@ -966,8 +970,8 @@
     onEnter.push((s) => {
       if (!s.classList.contains('slide--ide')) return;
       if (calm()) {
-        render(['  url: <span class="p">vars</span>.ba<span class="caret"></span>']);
-        list(VARS, 'ba', 0);
+        render(['  url: <span class="p">env</span>.ba<span class="caret"></span>']);
+        list(ENV, 'ba', 0);
         return;
       }
       play();

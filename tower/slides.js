@@ -38,7 +38,7 @@ const MOCKS = /* html */ `
         <p class="lead reveal" data-d="120">
           Мок-стенды Adapter, Processor и Dynamic Mock Dev жили отдельно: свой
           адрес, своя авторизация, своя вкладка. Теперь это <b>раздел Mock
-          внутри QA Platform</b> — рядом с колбэками, которые в эти моки и стучатся.
+          внутри QA Platform</b> — рядом с колбэками.
         </p>
         <ul class="cage-facts">
           <li class="reveal" data-d="200"><b>Один вход</b> — та же учётка и та же сессия, что и для колбэков</li>

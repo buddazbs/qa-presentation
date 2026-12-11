@@ -44,7 +44,7 @@
       </div>
       <p class="hero-news-title reveal" data-d="1100">С прошлого показа</p>
       <ul class="hero-news">
-        <li class="reveal" data-d="1200"><b>Защита от перезаписи</b><span>Двое правят колбэк — второй получает <code>409</code> и актуальную версию, а не молча затирает чужое</span></li>
+        <li class="reveal" data-d="1200"><b>Секреты приходят из БО</b><span>Скрипт называет <code>secrets.alias</code> — backend сам получает ключ для рынка, а браузер видит только адрес</span></li>
         <li class="reveal" data-d="1280"><b>Кто сейчас в админке</b><span>Присутствие в реальном времени по SSE: видно, кто ещё работает рядом</span></li>
         <li class="reveal" data-d="1360"><b>Стартовый шаблон в базе</b><span>Новый колбэк начинается с шаблона из Settings, а не из кода фронтенда</span></li>
         <li class="reveal" data-d="1440"><b>Сбой сети — не потеря</b><span>Повтор запросов и понятные уведомления вместо пустого экрана</span></li>
@@ -172,7 +172,7 @@
         <div class="vrow reveal" data-d="410">
           <span class="vrow-k">Секреты</span>
           <span class="vrow-old">Лежат в окружении, которое экспортируют и пересылают</span>
-          <span class="vrow-new">Доступны только скрипту; в URL, тело и лог не попадают</span>
+          <span class="vrow-new">Backend берёт BO-ключи по alias; браузер получает только адреса, а не значения</span>
         </div>
         <div class="vrow reveal" data-d="480">
           <span class="vrow-k">Что может скрипт</span>
@@ -182,7 +182,7 @@
         <div class="vrow reveal" data-d="550">
           <span class="vrow-k">Имена переменных</span>
           <span class="vrow-old">По памяти или подсмотреть в соседнем запросе</span>
-          <span class="vrow-new"><code>vars.</code> сам показывает ключи колбэка и значения по рынкам</span>
+          <span class="vrow-new"><code>vars.</code>, <code>env.</code> и <code>secrets.</code> показывают свои ключи; BO-alias — без значений</span>
         </div>
         <div class="vrow reveal" data-d="620">
           <span class="vrow-k">История</span>
@@ -192,7 +192,7 @@
         <div class="vrow reveal" data-d="690">
           <span class="vrow-k">Новый человек в команде</span>
           <span class="vrow-old">«Вот коллекция, разберись»</span>
-          <span class="vrow-new">Два встроенных гайда, 19 уроков — в том числе подпись «как в Postman»</span>
+          <span class="vrow-new">Два встроенных гайда, 22 урока — в том числе подпись «как в Postman»</span>
         </div>
       </div>
       <p class="note reveal" data-d="780">
@@ -211,8 +211,8 @@
       <p class="lead reveal" data-d="120">
         Восемь шагов от формы до исходящего HTTP-запроса: шесть в
         <code>prepareCallbackRequest()</code>, потом скрипт и проверка адреса.
-        Порядок важен: секреты изымаются <b>до</b> подстановки, поэтому
-        физически не могут попасть в URL.
+        Сохранённые секреты отделяются до подстановки, а BO-ключи backend разрешает
+        после данных транзакции и до запуска скрипта.
       </p>
       <figure class="visual visual--band">
         <div class="visual-body pipeline" id="pipeline">
@@ -222,20 +222,20 @@
           </svg>
           <ol class="pipe-steps">
             <li data-step="1"><b>Переменные</b><span>объявленные + с формы</span></li>
-            <li data-step="2" class="step--hot"><b>Изъятие секретов</b><span>в подстановке не участвуют</span></li>
+            <li data-step="2" class="step--hot"><b>Разделение секретов</b><span>в подстановке не участвуют</span></li>
             <li data-step="3"><b>По id и статус</b><span>очистка формы, статус — только с формы</span></li>
             <li data-step="4"><b>БД рынка</b><span>только при <code>fillFromDb</code></span></li>
-            <li data-step="5"><b>Переменные рынка</b><span>нижний слой: только пустое</span></li>
-            <li data-step="6"><b>Подстановка и URL</b><span>путь · тело · заголовки · query</span></li>
+            <li data-step="5" class="step--hot"><b>Секреты из БО</b><span>по alias из скрипта, после <code>fillFromDb</code></span></li>
+            <li data-step="6"><b>Подстановка и URL</b><span><code>vars</code> + <code>env</code> · без <code>secrets</code></span></li>
             <li data-step="7"><b>Скрипт</b><span>QuickJS → <code>{ body, headers, url, method, query }</code></span></li>
             <li data-step="8" class="step--hot"><b>SSRF-проверка</b><span><code>assertSafeOutboundUrl</code> перед HTTP</span></li>
           </ol>
         </div>
       </figure>
       <p class="note reveal" data-d="400">
-        Значение берётся с самого сильного слоя: <b>форма</b> → <b>БД рынка</b>
-        → <b>переменные рынка</b>. Как окружение в Postman, только одно на всю
-        команду, и заполняет оно лишь то, что осталось пустым.
+        В режиме «по id»: <b>форма</b> → <b>БД рынка</b> → <b>значения по
+        умолчанию</b>. Переменные рынка живут отдельно в <code>env</code> и
+        <code>{{env.key}}</code> — пустые поля формы они не заполняют.
       </p>
     </div>
   </section>
@@ -309,18 +309,18 @@
 <span class="k">import</span> { utils } <span class="k">from</span> <span class="s">'qa-package'</span></pre>
         <ul class="cage-facts">
           <li class="reveal" data-d="280"><b>Версию считает сервер:</b> клиент выбирает patch, minor или major, номер нельзя переиспользовать</li>
-          <li class="reveal" data-d="360"><b>История только дописывается:</b> 50 снимков, откат — это старый код новой версией</li>
+          <li class="reveal" data-d="360"><b>Хранятся 20 последних снимков:</b> откат переключает текущий указатель на старую версию, а не переписывает её</li>
           <li class="reveal" data-d="440"><b>Двое правят сразу</b> — второй получает <code>409</code>, а не молча затирает первого</li>
           <li class="reveal" data-d="520"><b>Типы <code>.d.ts</code></b> собираются из JSDoc исходника — из них подсказки в редакторе</li>
         </ul>
       </div>
       <figure class="visual">
         <div class="pkg-history" id="pkgHistory" aria-hidden="true">
-          <div class="pkg-history-head"><span>история пакета</span><span class="pkg-live">append-only</span></div>
+          <div class="pkg-history-head"><span>история пакета</span><span class="pkg-live">20 снимков</span></div>
           <ol class="pkg-versions" id="pkgVersions"></ol>
           <div class="pkg-conflict" id="pkgConflict"><b>409</b> пакет изменил кто-то другой — обновите страницу</div>
         </div>
-        <figcaption>append-only · 50 снимков</figcaption>
+        <figcaption>20 снимков · откат указателем</figcaption>
       </figure>
     </div>
   </section>
@@ -332,14 +332,14 @@
         <h2 class="reveal">Редактор, который знает колбэк</h2>
         <p class="lead reveal" data-d="120">
           «Как там называлась переменная с адресом?» — больше не вопрос.
-          Набираешь <code>vars.</code> и видишь параметры колбэка и переменные
-          его рынков, <b>вместе со значениями</b> по каждому рынку.
+          <code>vars.</code> показывает параметры колбэка, <code>env.</code> —
+          переменные его рынков, а <code>secrets.</code> — только BO-alias из справочника.
         </p>
         <ul class="cage-facts">
           <li class="reveal" data-d="280"><b>TypeScript LanguageService</b> в Web Worker: автодополнение, hover, сигнатуры, диагностика</li>
           <li class="reveal" data-d="360"><b>Ни одного захардкоженного <code>qa.*</code></b> во фронтенде: декларации приходят с бэкенда</li>
-          <li class="reveal" data-d="440"><b><code>secrets.</code> показывает только ключи</b> — значение секрета в подсказку не попадает</li>
-          <li class="reveal" data-d="520"><b>≈1 МБ</b> TypeScript грузится только с первым открытым редактором</li>
+          <li class="reveal" data-d="440"><b><code>secrets.</code> показывает только BO-alias</b> — значение секрета в подсказку не попадает</li>
+          <li class="reveal" data-d="520"><b>Автодополнение как в IDE:</b> переменные, функции QA Package и свойства объектов подставляются по контексту</li>
           <li class="reveal" data-d="600"><b>Run</b> прогоняет скрипт с формы — без отправки и без Save</li>
         </ul>
       </div>
@@ -354,7 +354,7 @@
             </div>
           </div>
         </div>
-        <figcaption>vars. → ключи и значения по рынкам</figcaption>
+        <figcaption>vars. · env. · secrets. → подсказки без секретных значений</figcaption>
       </figure>
     </div>
   </section>
@@ -391,17 +391,20 @@
     <div class="wrap wrap--wide">
       <div class="split split--head">
         <div>
-          <h2 class="reveal">Куда не попадает секрет</h2>
+          <h2 class="reveal">Секрет по alias — прямо из БО</h2>
           <p class="lead reveal" data-d="120">
-            Переменная с <code>secret: true</code> видна <b>только</b> внутри
-            скрипта, в объекте <code>secrets</code>. В <code>{{...}}</code> она не
-            подставляется — значит, не может утечь ни в URL, ни в тело, ни в лог.
+            Скрипт обращается к <code>secrets.merchantKey</code>. Backend находит
+            alias в BO-каталоге для выбранного рынка, получает и расшифровывает
+            только этот ключ и передаёт его в QuickJS. Отдельное значение на форме
+            не нужно.
           </p>
         </div>
         <p class="note reveal" data-d="400">
-          Подпись при этом всё равно получается: скрипт считает HMAC внутри
-          песочницы и возвращает уже подписанное тело. Пустой на форме секрет
-          можно держать переменной рынка — он всё равно уйдёт только в песочницу.
+          Браузер видит только адреса и alias. L1 — память backend, L2 —
+          PostgreSQL с AES-256-GCM. Ручного раздела секретов в колбэке больше нет:
+          ключи и alias настраиваются в «Ключах БО». В <code>{{...}}</code> секреты
+          не подставляются; если скрипт сам вернёт их в тело или заголовки,
+          они попадут в историю.
         </p>
       </div>
       <figure class="visual visual--band">
@@ -415,13 +418,13 @@
                 <b>скрипт</b><span><code>secrets.merchantKey</code></span>
               </div>
               <div class="gate gate--block" data-gate="url">
-                <span class="gate-ico">✕</span><b>URL</b><span>подстановка</span>
+                <span class="gate-ico">✕</span><b>URL</b><span>не из <code>{{...}}</code></span>
               </div>
               <div class="gate gate--block" data-gate="body">
-                <span class="gate-ico">✕</span><b>тело</b><span>подстановка</span>
+                <span class="gate-ico">✕</span><b>тело</b><span>не из <code>{{...}}</code></span>
               </div>
               <div class="gate gate--block" data-gate="log">
-                <span class="gate-ico">✕</span><b>история</b><span>лог выполнения</span>
+                <span class="gate-ico">✕</span><b>история</b><span>без автологирования</span>
               </div>
             </div>
           </div>
@@ -435,13 +438,13 @@
     <div class="wrap wrap--wide">
       <h2 class="reveal">Где мы сейчас</h2>
       <div class="stats">
-        <div class="stat reveal" data-d="100"><b class="num" data-count="10725">0</b><span>строк бэкенда</span></div>
-        <div class="stat reveal" data-d="160"><b class="num" data-count="23807">0</b><span>строк фронтенда</span></div>
-        <div class="stat reveal" data-d="220"><b class="num" data-count="57">0</b><span>HTTP-эндпоинтов</span></div>
-        <div class="stat reveal" data-d="280"><b class="num accent" data-count="45">0</b><span>файлов тестов бэкенда</span></div>
-        <div class="stat reveal" data-d="340"><b class="num accent" data-count="357">0</b><span>тестов фронтенда</span></div>
+        <div class="stat reveal" data-d="100"><b class="num" data-count="13728">0</b><span>строк бэкенда</span></div>
+        <div class="stat reveal" data-d="160"><b class="num" data-count="50498">0</b><span>строк фронтенда</span></div>
+        <div class="stat reveal" data-d="220"><b class="num" data-count="71">0</b><span>HTTP-маршрутов</span></div>
+        <div class="stat reveal" data-d="280"><b class="num accent" data-count="66">0</b><span>файлов тестов бэкенда</span></div>
+        <div class="stat reveal" data-d="340"><b class="num accent" data-count="667">0</b><span>тестов фронтенда</span></div>
         <div class="stat reveal" data-d="400"><b class="num" data-count="15">0</b><span>готовых шаблонов ПС</span></div>
-        <div class="stat reveal" data-d="460"><b class="num" data-count="17">0</b><span>миграций схемы</span></div>
+        <div class="stat reveal" data-d="460"><b class="num" data-count="27">0</b><span>миграций схемы</span></div>
         <div class="stat reveal" data-d="520"><b class="num" data-count="0">0</b><span>библиотек тест-даблов</span></div>
       </div>
       <div class="stats-note reveal" data-d="600">
@@ -470,8 +473,9 @@
           транзакции тестовых рынков.
         </li>
         <li class="reveal" data-d="280">
-          <b>Секреты колбэков лежат в базе открытым текстом.</b> Записано в
-          <code>docs/RISK-ACCEPTANCE.md</code> как принятый риск.
+          <b>Старые ручные секреты колбэков лежат в базе открытым текстом.</b>
+          Новые значения на форме не добавляются; BO-кэш уже зашифрован AES-256-GCM.
+          Принятый риск записан в <code>docs/RISK-ACCEPTANCE.md</code>.
         </li>
         <li class="reveal" data-d="360">
           <b>До Postgres нет TLS</b>, JWT живёт в <code>localStorage</code>.
@@ -503,9 +507,9 @@
       </p>
       <div class="final-cta reveal" data-d="1300">
         <code>npm test</code>
-        <span class="final-badge">45 / 45 ✓</span>
+        <span class="final-badge">66 / 66 ✓</span>
         <code>pnpm test</code>
-        <span class="final-badge">357 / 357 ✓</span>
+        <span class="final-badge">667 / 667 ✓</span>
       </div>
     </div>
   </section>
