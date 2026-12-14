@@ -424,11 +424,15 @@
     }
 
     const at = (x) => {
-      dot.setAttribute('cx', x.toFixed(2));
-      dot.setAttribute('cy', railY);
+      const cx = x.toFixed(2);
+      if (dot.getAttribute('cx') !== cx) dot.setAttribute('cx', cx);
+      if (dot.getAttribute('cy') !== String(railY)) dot.setAttribute('cy', railY);
     };
 
+    let activeStep = null;
     const mark = (idx) => {
+      if (activeStep === idx) return;
+      activeStep = idx;
       steps.forEach((li, i) => {
         li.classList.toggle('on', i === idx);
         li.classList.toggle('done', i < idx);
@@ -438,7 +442,7 @@
     const cycle = DWELL * steps.length + TRAVEL * (steps.length - 1) + REST;
 
     function frame(now) {
-      if (!running) return;
+      if (!running || !stops.length) return;
       const t = (now - t0) % cycle;
       const unit = DWELL + TRAVEL;
       const idx = Math.min(Math.floor(t / unit), steps.length - 1);
@@ -464,21 +468,25 @@
 
     addEventListener('resize', () => {
       measure();
+      if (running) {
+        cancelAnimationFrame(raf);
+        if (stops.length) raf = requestAnimationFrame(frame);
+      }
       if (stops.length && !running) at(stops[0]);
     }, { passive: true });
 
     onEnter.push((s) => {
       if (!s.classList.contains('slide--pipe')) return;
       measure();
-      if (!stops.length) return;
       if (calm()) {
+        activeStep = null;
         steps.forEach((li) => li.classList.add('on'));
-        at(stops[stops.length - 1]);
+        if (stops.length) at(stops[stops.length - 1]);
         return;
       }
       running = true;
       t0 = performance.now();
-      raf = requestAnimationFrame(frame);
+      if (stops.length) raf = requestAnimationFrame(frame);
     });
 
     onLeave.push((s) => {

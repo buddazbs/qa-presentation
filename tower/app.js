@@ -39,7 +39,8 @@ function typeOn(el, text, duration = 420) {
     if (el.typeId !== id) return;   // новый запуск перебил старый
     const p = Math.min(1, (now - start) / duration);
     const shown = Math.ceil(p * text.length);
-    el.textContent = p < 1 ? text.slice(0, shown) + '▍' : text;
+    const value = p < 1 ? text.slice(0, shown) + '▍' : text;
+    if (el.textContent !== value) el.textContent = value;
     if (p < 1) requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
@@ -57,7 +58,7 @@ function loadDeckRuntime() {
 
 // ── Запуск: идёт под вступлением; этапы отмечаются по факту, ошибка этапа
 // останавливает запуск ──
-const boot = createIntro(document.getElementById('boot'), [
+let boot = createIntro(document.getElementById('boot'), [
   { id: 'fonts', label: 'Шрифты' },
   { id: 'slides', label: 'Главы презентации' },
   { id: 'scene', label: 'Трёхмерная сцена' },
@@ -125,11 +126,12 @@ await stage('scene', () => {
 await stage('runtime', loadDeckRuntime);
 await stage('widgets', () => {
   // Виджеты слайдов — в той же палитре, что и стили (signal/palette.js)
-  mountOrbit(document.getElementById('orbitStage'), WIDGET_PALETTE);
+  const options = { warmup: true, activeSlideOnly: Boolean(scene) };
+  mountOrbit(document.getElementById('orbitStage'), WIDGET_PALETTE, options);
   // Ядро орбиты в 3d.html подписано старым именем — здесь платформа
   const core = document.querySelector('#orbitStage .gl-tag--core b');
   if (core) core.textContent = 'QA';
-  mountVault(document.getElementById('vaultStage'), WIDGET_PALETTE);
+  mountVault(document.getElementById('vaultStage'), WIDGET_PALETTE, options);
 });
 // Логотип сцены собирается под шторкой вступления, и знак вступления
 // перелетает точно на его место
@@ -137,6 +139,8 @@ boot.finish({
   target: () => scene?.logoRect(),
   reveal: () => { root.classList.add('is-ready'); scene?.reveal(); },
 });
+// Не удерживаем дерево заставки и её ресурсы на протяжении всего показа.
+boot = null;
 
 if (scene) {
   const total = scene.count;

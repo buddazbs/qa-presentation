@@ -248,12 +248,10 @@ function scanPattern() {
 
 /**
  * Материалы видеоэкранов по номеру канала.
- * @returns {{ material(index: number): THREE.Material, update(t: number): void, lowPower(): void }}
  */
 export function createScreens({ reduced = false } = {}) {
   const scan = scanPattern();
-  let fps = 10;
-  let last = -1;
+  let cursor = 0;
   const channels = CHANNELS.map((c, k) => {
     const [W, H] = c.size;
     const canvas = Object.assign(document.createElement('canvas'), { width: W, height: H });
@@ -265,33 +263,40 @@ export function createScreens({ reduced = false } = {}) {
     tex.flipY = false;
     const material = new THREE.MeshBasicMaterial({ map: tex, toneMapped: false, name: `M_Video_${k}` });
     material.color.setScalar(0.9);
-    return { ...c, W, H, g, tex, material, pattern: g.createPattern(scan, 'repeat'), seed: k * 3.7 };
+    return { ...c, W, H, g, tex, material, pattern: g.createPattern(scan, 'repeat'), seed: k * 3.7, meshes: [], last: 0 };
   });
-  const draw = t => {
-    for (const ch of channels) {
-      const { g, W, H } = ch;
-      ch.draw(g, W, H, t + ch.seed);
-      g.fillStyle = ch.pattern; g.fillRect(0, 0, W, H);
-      // Срыв кадра: раз в несколько секунд полоса съезжает вбок
-      const tick = Math.floor((t + ch.seed) * 2);
-      if (hash(tick + ch.seed) > 0.9) {
-        const y = hash(tick * 1.3) * H, h = 20 + hash(tick * 2.1) * 50;
-        g.drawImage(g.canvas, 0, y, W, h, (hash(tick * 3.7) - 0.5) * 60, y, W, h);
-      }
-      ch.tex.needsUpdate = true;
+  function draw(ch, t) {
+    const { g, W, H } = ch;
+    ch.draw(g, W, H, t + ch.seed);
+    g.fillStyle = ch.pattern; g.fillRect(0, 0, W, H);
+    // Срыв кадра: раз в несколько секунд полоса съезжает вбок
+    const tick = Math.floor((t + ch.seed) * 2);
+    if (hash(tick + ch.seed) > 0.9) {
+      const y = hash(tick * 1.3) * H, h = 20 + hash(tick * 2.1) * 50;
+      g.drawImage(g.canvas, 0, y, W, h, (hash(tick * 3.7) - 0.5) * 60, y, W, h);
     }
-  };
-  draw(0);
+    ch.tex.needsUpdate = true;
+    ch.last = t;
+  }
+  for (const ch of channels) draw(ch, 0);
   return {
-    material: k => channels[k]?.material ?? null,
-    update(t) {
-      if (reduced) return;
-      const frame = Math.floor(t * fps);
-      if (frame === last) return;
-      last = frame;
-      draw(t);
+    material(k, mesh) {
+      const channel = channels[k];
+      if (!channel) return null;
+      channel.meshes.push(mesh);
+      return channel.material;
     },
-    /** Слабое устройство: кадры реже. */
-    lowPower() { fps = 4; },
+    update(t, lowPower) {
+      if (reduced) return;
+      // Не больше одной загрузки CanvasTexture за кадр. Пропущенные
+      // за пределами кадра фазы не догоняем — ролик сразу берёт время t.
+      for (let i = 0; i < channels.length; i++) {
+        const ch = channels[cursor];
+        cursor = (cursor + 1) % channels.length;
+        if (t - ch.last < (lowPower ? 0.245 : 0.095) || !ch.meshes.some(m => m.visible)) continue;
+        draw(ch, t);
+        break;
+      }
+    },
   };
 }

@@ -41,7 +41,7 @@ export function createCss3d(view) {
       items.push({ el, object });
     },
     /**
-     * flat: { el, scale, dx } — карточка, перед которой стоит камера. Пока она в
+     * flat: { el, width, height, scale, dx } — карточка, перед которой стоит камера. Пока она в
      * 3D-слое, браузер сэмплирует её текстуру с дробным сдвигом, и текст
      * мылится. Камера смотрит на неё в лоб, так что та же картинка — это
      * обычный 2D-масштаб по центру экрана: ставим его, округлив до пикселя.
@@ -53,8 +53,8 @@ export function createCss3d(view) {
       if (flat) {
         if (last !== 'none') { stage.style.transform = 'none'; view.style.perspective = 'none'; last = 'none'; }
         const item = items.find(i => i.el === flat.el);
-        const x = Math.round(w + (flat.dx || 0) - (flat.el.offsetWidth * flat.scale) / 2);
-        const y = Math.round(h - (flat.el.offsetHeight * flat.scale) / 2);
+        const x = Math.round(w + (flat.dx || 0) - (flat.width * flat.scale) / 2);
+        const y = Math.round(h - (flat.height * flat.scale) / 2);
         const value = `translate(${x}px, ${y}px) scale(${flat.scale.toFixed(4)})`;
         if (value !== item.value) { item.el.style.transform = value; item.value = value; }
         return;

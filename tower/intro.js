@@ -1068,7 +1068,10 @@ export function createIntro(root, steps, { reduce }) {
       // Первым под подозрение — звук: без него ролик идёт дальше молча.
       // Упало без звука — кадр не рисуется, открываем сцену
       console.error('[signal] intro frame failed', error);
-      if (audio) audio = null;
+      if (audio) {
+        audio.ctx.close().catch(() => {});
+        audio = null;
+      }
       else if (ready) { complete(); return; }
     }
     loopId = requestAnimationFrame(tick);
@@ -1093,6 +1096,13 @@ export function createIntro(root, steps, { reduce }) {
     }
     root.classList.add('is-gone');
     cancelAnimationFrame(loopId);
+    removeEventListener('keydown', onIntroKey);
+    if (audio) {
+      // Финальный аккорд и хвост реверберации звучат ещё около 5,6 с.
+      const { ctx } = audio;
+      audio = null;
+      setTimeout(() => ctx.close().catch(() => {}), 6000);
+    }
     setTimeout(() => root.remove(), 400);
     handoff?.resolve();
   }
@@ -1138,7 +1148,7 @@ export function createIntro(root, steps, { reduce }) {
   }
   startBtn.addEventListener('click', () => start(true));
   // Пропуск: Esc — сразу к финалу (если всё загружено — к перелёту)
-  addEventListener('keydown', e => {
+  function onIntroKey(e) {
     if (!root.isConnected) return;
     if (!playing && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); start(true); return; }
     if (playing && e.key === 'Escape') {
@@ -1149,7 +1159,8 @@ export function createIntro(root, steps, { reduce }) {
         if (!ready) audio?.stopDrone();
       }
     }
-  });
+  }
+  addEventListener('keydown', onIntroKey);
 
   if (frozenIdle !== null) {
     root.classList.add('is-on');

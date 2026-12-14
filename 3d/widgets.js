@@ -146,7 +146,7 @@ function sparks(parent, count, color) {
 /* Каркас панели: рендерер, камера, HTML-подписи, размер по панели,
    кадры только пока панель видна. build() получает сцену и отдаёт
    update(t, dt); dt = 0 — просьба нарисовать неподвижный кадр. */
-function mountWidget(host, build) {
+function mountWidget(host, build, { warmup = false, activeSlideOnly = false } = {}) {
   if (!host) return;
   const canvas = document.createElement('canvas');
   let renderer;
@@ -156,7 +156,7 @@ function mountWidget(host, build) {
     host.classList.add('no-gl');   // без WebGL панель остаётся пустой рамкой с подписью
     return;
   }
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setPixelRatio(Math.min(devicePixelRatio, activeSlideOnly ? 1.5 : 2));
 
   const layer = document.createElement('div');
   layer.className = 'gl-tags';
@@ -191,6 +191,20 @@ function mountWidget(host, build) {
 
   let t = CALM.matches ? 3 : 0, last = 0, raf = 0;
   const draw = (dt) => { update(t, dt); renderer.render(scene, camera); };
+  // В Tower панель при загрузке скрыта. Первый проход с компиляцией
+  // шейдеров выполняем под заставкой, до пролёта мимо карточки.
+  if (warmup) {
+    renderer.setSize(2, 2, false);
+    renderer.compile(scene, camera);
+    // У импульсов на орбите линии скрыты до первого запуска. Драйвер
+    // может отложить подготовку этих программ до реального вызова draw.
+    const hidden = [];
+    scene.traverse(object => {
+      if (!object.visible) { hidden.push(object); object.visible = true; }
+    });
+    renderer.render(scene, camera);
+    for (const object of hidden) object.visible = false;
+  }
   const frame = (now) => {
     const dt = Math.min((now - last) / 1000, 0.05);
     last = now;
@@ -200,8 +214,9 @@ function mountWidget(host, build) {
   };
 
   new ResizeObserver(() => {
-    W = host.clientWidth; H = host.clientHeight;
-    if (!W || !H) return;
+    const w = host.clientWidth, h = host.clientHeight;
+    if (!w || !h || (w === W && h === H)) return;
+    W = w; H = h;
     renderer.setSize(W, H, false);
     camera.aspect = W / H;
     camera.fov = Math.max(40, THREE.MathUtils.radToDeg(2 * Math.atan(HALF / camera.aspect)));
@@ -210,11 +225,20 @@ function mountWidget(host, build) {
     draw(0);   // setSize стирает канвас — сразу же рисуем заново
   }).observe(host);
 
-  new IntersectionObserver(([e]) => {
+  // В CSS3D соседняя карточка может пересекать экран даже при
+  // visibility:hidden. На пролёте оставляем последний кадр виджета.
+  const slide = activeSlideOnly && host.closest('.slide');
+  let inView = false;
+  const sync = () => {
     cancelAnimationFrame(raf);
-    if (!e.isIntersecting || CALM.matches) return;
+    if (!inView || CALM.matches || (slide && !slide.classList.contains('live'))) return;
     last = performance.now();
     raf = requestAnimationFrame(frame);
+  };
+  if (slide) new MutationObserver(sync).observe(slide, { attributeFilter: ['class'] });
+  new IntersectionObserver(([e]) => {
+    inView = e.isIntersecting;
+    sync();
   }).observe(host);
 }
 
@@ -230,8 +254,11 @@ const ORBITS = [
     names: ['UPI', 'Bkash', 'Nagad', 'Pix', 'Tink'] },
 ];
 
-/** @param {Partial<typeof PALETTE>} [palette] — свои цвета вместо палитры styles.css */
-export function mountOrbit(host, palette) {
+/**
+ * @param {Partial<typeof PALETTE>} [palette] — свои цвета вместо палитры styles.css
+ * @param {{ warmup?: boolean, activeSlideOnly?: boolean }} [options]
+ */
+export function mountOrbit(host, palette, options) {
   const C = colors(palette);
   mountWidget(host, ({ scene, camera, tag, pin }) => {
     camera.position.set(0, 1.1, 9.8);
@@ -406,13 +433,16 @@ export function mountOrbit(host, palette) {
         p.head.material.opacity = fadeIn;
       }
     };
-  });
+  }, options);
 }
 
 /* ─────────────────────────── vault ─────────────────────────── */
 
-/** @param {Partial<typeof PALETTE>} [palette] — свои цвета вместо палитры styles.css */
-export function mountVault(host, palette) {
+/**
+ * @param {Partial<typeof PALETTE>} [palette] — свои цвета вместо палитры styles.css
+ * @param {{ warmup?: boolean, activeSlideOnly?: boolean }} [options]
+ */
+export function mountVault(host, palette, options) {
   const C = colors(palette);
   mountWidget(host, ({ scene, camera, tag, pin }) => {
     camera.position.set(0, 2, 8.3);
@@ -598,5 +628,5 @@ export function mountVault(host, palette) {
 
       for (const [el, a] of tags) pin(el, a.getWorldPosition(wp));
     };
-  });
+  }, options);
 }

@@ -16,6 +16,7 @@ const fragment = /* glsl */ `
   uniform sampler2D tScene;
   uniform vec2 uResolution;
   uniform float uTime;
+  uniform bool uLowPower;
   uniform float uAberration;   // 0..1 — сила, растёт на облёте
   varying vec2 vUv;
 
@@ -36,13 +37,16 @@ const fragment = /* glsl */ `
     // небо ниже порога и не засвечиваются
     vec3 glow = vec3(0.0);
     vec2 px = 1.0 / uResolution;
+    // Под нагрузкой берём четыре направления вместо восьми на каждом
+    // кольце, сохраняя радиусы и суммарную яркость. Программа та же.
     for (int i = 0; i < 8; i++) {
+      if (uLowPower && i % 2 == 1) continue;
       float a = float(i) * 0.785398 + 0.39;
       vec2 d = vec2(cos(a), sin(a)) * px;
       glow += max(texture2D(tScene, vUv + d * 5.0).rgb - 0.42, 0.0);
       glow += max(texture2D(tScene, vUv + d * 13.0).rgb - 0.42, 0.0) * 0.6;
     }
-    col += glow * 0.075;
+    col += glow * (uLowPower ? 0.15 : 0.075);
 
     // Виньетка: края темнеют, но город по краям кадра остаётся виден
     col *= mix(1.0, 0.62, smoothstep(0.55, 1.15, r));
@@ -55,13 +59,14 @@ const fragment = /* glsl */ `
   }
 `;
 
-/** @returns {{ render(scene, camera): void, resize(w, h, dpr): void, uniforms: object }} */
+/** @returns {{ render(scene, camera): void, resize(w, h): void, uniforms: object }} */
 export function createPost(renderer) {
   let frame = new THREE.FramebufferTexture(1, 1);
   const uniforms = {
     tScene: { value: frame },
     uResolution: { value: new THREE.Vector2(1, 1) },
     uTime: { value: 0 },
+    uLowPower: { value: false },
     uAberration: { value: 0 },
   };
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
@@ -78,11 +83,13 @@ export function createPost(renderer) {
 
   return {
     uniforms,
-    resize(w, h, dpr) {
-      frame.dispose();
-      frame = new THREE.FramebufferTexture(Math.round(w * dpr), Math.round(h * dpr));
-      uniforms.tScene.value = frame;
+    resize(w, h) {
       uniforms.uResolution.value.set(w, h);
+      const { width, height } = renderer.domElement;
+      if (frame.image.width === width && frame.image.height === height) return;
+      frame.dispose();
+      frame = new THREE.FramebufferTexture(width, height);
+      uniforms.tScene.value = frame;
     },
     render(scene, camera) {
       renderer.render(scene, camera);

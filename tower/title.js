@@ -80,6 +80,7 @@ export function createChapterTitle(root, { reduce, persist }) {
       root.classList.add('is-on');
 
       if (reduce) {
+        if (!persist()) { root.classList.remove('is-on'); return; }
         // Без движения: название сразу, японский код — только меткой рядом с номером
         code.textContent = t.jp;
         for (const el of [jp, ...slices]) el.style.opacity = '0';

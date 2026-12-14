@@ -147,7 +147,7 @@ export function createAtmosphere(scene, { top, bottom, mounts, reduced, small })
   const m4 = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const q2 = new THREE.Quaternion();
-  const UP = new THREE.Vector3(0, 1, 0);
+  const bounds = new THREE.Sphere();
   const pos = new THREE.Vector3();
   const scl = new THREE.Vector3();
   const one = new THREE.Vector3(1, 1, 1);
@@ -180,17 +180,28 @@ export function createAtmosphere(scene, { top, bottom, mounts, reduced, small })
     for (const v of types) {
       const list = byType.get(v.name);
       if (!list.length) continue;
+      // Все детали машины используют одни матрицы экземпляров.
+      const matrices = new THREE.InstancedBufferAttribute(new Float32Array(list.length * 16), 16);
+      matrices.setUsage(THREE.DynamicDrawUsage);
+      const parts = [];
+      let paint;
       for (const part of v.parts) {
         const mesh = new THREE.InstancedMesh(part.geometry, part.material, list.length);
         mesh.frustumCulled = false;
+        mesh.instanceMatrix = matrices;
         // Окраска: у каждой машины свой оттенок той же краски
         if (part.material.name?.startsWith('M_VehPaint')) {
           const c = new THREE.Color();
-          list.forEach((_, i) => mesh.setColorAt(i, c.setScalar(0.75 + rnd() * 0.5)));
+          list.forEach((car, i) => {
+            car.paint = 0.75 + rnd() * 0.5;
+            mesh.setColorAt(i, c.setScalar(car.paint));
+          });
+          paint = mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
         }
         group.add(mesh);
-        meshes.push({ mesh, list });
+        parts.push(mesh);
       }
+      meshes.push({ parts, matrices, list, paint });
     }
     // Шлейф: полоса за кормой, аддитивная, гаснет к хвосту
     const trailGeo = new THREE.PlaneGeometry(1, 0.22).rotateX(-Math.PI / 2).translate(-0.5, 0, 0);
@@ -199,8 +210,9 @@ export function createAtmosphere(scene, { top, bottom, mounts, reduced, small })
       blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: true,
     }), cars.length);
     trail.frustumCulled = false;
+    trail.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     group.add(trail);
-    return { cars, meshes, trail };
+    return { meshes, trail };
   }
 
   /** Лепестки: живые падают, умершие ждут своей волны и появляются вырастая. */
@@ -230,41 +242,51 @@ export function createAtmosphere(scene, { top, bottom, mounts, reduced, small })
       list[i].age = list[i].alive ? 10 : 0;
     }
     group.add(mesh);
-    return { mesh, list, BOX, budget: 0, active: COUNT };
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    petal.geometry.computeBoundingSphere();
+    const sphere = petal.geometry.boundingSphere;
+    return { mesh, list, BOX, budget: 0, active: COUNT, colors: mesh.instanceColor.array.slice(), radius: sphere.radius + sphere.center.length() };
   }
 
-  function updateTraffic(move) {
-    const { cars, meshes, trail } = traffic;
-    for (let i = 0; i < cars.length; i++) {
-      const c = cars[i];
-      c.a += c.w * c.dir * move;
-      c.px = Math.cos(c.a) * c.r;
-      c.pz = Math.sin(c.a) * c.r;
-      c.py = c.y + Math.sin(time * 0.6 + c.bob) * 0.15;
-      // Нос — по касательной к кольцу; лёгкий крен в повороте
-      c.yaw = -c.a - c.dir * Math.PI / 2;
-    }
-    for (const { mesh, list } of meshes) {
-      for (let i = 0; i < list.length; i++) {
-        const c = list[i];
-        euler.set(c.dir * 0.06, c.yaw, 0, 'YXZ');
-        mesh.setMatrixAt(i, m4.compose(pos.set(c.px, c.py, c.pz), q.setFromEuler(euler), one));
+  function updateTraffic(move, frustum) {
+    const { meshes, trail } = traffic;
+    let trails = 0;
+    for (const { parts, matrices, list, paint } of meshes) {
+      let count = 0;
+      const len = TYPES[list[0].type].length;
+      for (const c of list) {
+        c.a += c.w * c.dir * move;
+        const x = Math.cos(c.a) * c.r, z = Math.sin(c.a) * c.r;
+        const y = c.y + Math.sin(time * 0.6 + c.bob) * 0.15;
+        const yaw = -c.a - c.dir * Math.PI / 2;
+        bounds.center.set(x, y, z);
+        bounds.radius = len;
+        if (frustum.intersectsSphere(bounds)) {
+          euler.set(c.dir * 0.06, yaw, 0, 'YXZ');
+          m4.compose(bounds.center, q.setFromEuler(euler), one).toArray(matrices.array, count * 16);
+          paint?.setXYZ(count, c.paint, c.paint, c.paint);
+          count++;
+        }
+        // Шлейф тянется за кормой ещё на две длины машины.
+        bounds.radius = len * 2.6;
+        if (!frustum.intersectsSphere(bounds)) continue;
+        q.setFromEuler(euler.set(0, yaw, 0, 'YXZ'));
+        pos.set(-len * 0.5, 0.1, 0).applyQuaternion(q).add(bounds.center);
+        trail.setMatrixAt(trails++, m4.compose(pos, q, scl.set(len * 2, 1, 1)));
       }
-      mesh.instanceMatrix.needsUpdate = true;
+      for (const part of parts) {
+        part.count = count;
+        part.visible = count > 0;
+      }
+      matrices.needsUpdate = true;
+      if (paint) paint.needsUpdate = true;
     }
-    for (let i = 0; i < cars.length; i++) {
-      const c = cars[i];
-      const len = TYPES[c.type].length;
-      euler.set(0, c.yaw, 0, 'YXZ');
-      q.setFromEuler(euler);
-      // Шлейф начинается у кормы и тянется назад на две длины машины
-      pos.set(-len * 0.5, 0.1, 0).applyQuaternion(q).add(scl.set(c.px, c.py, c.pz));
-      trail.setMatrixAt(i, m4.compose(pos, q, scl.set(len * 2, 1, 1)));
-    }
+    trail.count = trails;
     trail.instanceMatrix.needsUpdate = true;
   }
 
-  function updatePetals(move, camera) {
+  function updatePetals(move, camera, frustum) {
     const P = petals;
     const { BOX } = P;
     const cam = camera.position;
@@ -275,6 +297,7 @@ export function createAtmosphere(scene, { top, bottom, mounts, reduced, small })
     const windX = 0.35 + 0.9 * gust;
     const windZ = 0.25 * Math.sin(time * 0.07);
     const wrap = (v, size, c) => c + ((((v - c) % size) + size * 1.5) % size) - size / 2;
+    let count = 0;
     for (let i = 0; i < P.active; i++) {
       const s = P.list[i];
       if (!s.alive) {
@@ -285,7 +308,6 @@ export function createAtmosphere(scene, { top, bottom, mounts, reduced, small })
           s.age = 0;
           s.p.set(cam.x + (rnd() - 0.5) * BOX.x, cam.y + BOX.y * (0.15 + rnd() * 0.35), cam.z + (rnd() - 0.5) * BOX.z);
         } else {
-          P.mesh.setMatrixAt(i, m4.makeScale(0, 0, 0));
           continue;
         }
       }
@@ -298,16 +320,22 @@ export function createAtmosphere(scene, { top, bottom, mounts, reduced, small })
       // Камера ушла — лепесток переносится по кругу объёма вокруг неё
       s.p.x = wrap(s.p.x, BOX.x, cam.x);
       s.p.z = wrap(s.p.z, BOX.z, cam.z);
-      if (s.p.y < cam.y - BOX.y / 2 || s.p.y > cam.y + BOX.y / 2 + 2) { s.alive = false; P.mesh.setMatrixAt(i, m4.makeScale(0, 0, 0)); continue; }
+      if (s.p.y < cam.y - BOX.y / 2 || s.p.y > cam.y + BOX.y / 2 + 2) { s.alive = false; continue; }
+      bounds.center.copy(s.p);
+      bounds.radius = s.size * P.radius;
+      if (!frustum.intersectsSphere(bounds)) continue;
       q.setFromAxisAngle(s.axis, time * s.spin + s.phase);
       q2.setFromAxisAngle(s.axis2, Math.sin(time * s.flutter * 3 + s.phase) * 0.9);
       q.multiply(q2);
       const grow = Math.min(1, s.age / 0.8);
       const k = s.size * grow * grow * (3 - 2 * grow);
-      P.mesh.setMatrixAt(i, m4.compose(s.p, q, scl.set(k, k, k)));
+      P.mesh.instanceColor.setXYZ(count, P.colors[i * 3], P.colors[i * 3 + 1], P.colors[i * 3 + 2]);
+      P.mesh.setMatrixAt(count++, m4.compose(s.p, q, scl.set(k, k, k)));
     }
     P.budget = Math.min(P.budget, 8);
+    P.mesh.count = count;
     P.mesh.instanceMatrix.needsUpdate = true;
+    P.mesh.instanceColor.needsUpdate = true;
   }
 
   return {
@@ -318,14 +346,7 @@ export function createAtmosphere(scene, { top, bottom, mounts, reduced, small })
       traffic = buildTraffic(props);
       petals = buildPetals(props.petal);
     },
-    lowPower() {
-      beams.forEach(b => (b.visible = false));
-      if (petals) {
-        petals.active = Math.floor(petals.list.length / 2);
-        petals.mesh.count = petals.active;
-      }
-    },
-    update(t, dt, camera) {
+    update(t, dt, camera, frustum, lowPower) {
       const move = reduced ? 0 : Math.min(dt, 0.1);
       time += move;
       for (const m of mist) {
@@ -337,9 +358,14 @@ export function createAtmosphere(scene, { top, bottom, mounts, reduced, small })
         m.position.y = m.userData.y + Math.sin(time * 0.3 + m.userData.phase) * 0.4;
         m.material.opacity = 0.08 + 0.04 * Math.sin(time * 0.5 + m.userData.phase);
       }
-      if (traffic) updateTraffic(move);
-      if (petals) updatePetals(move, camera);
+      if (traffic) updateTraffic(move, frustum);
+      if (petals) {
+        petals.active = lowPower ? Math.floor(petals.list.length / 2) : petals.list.length;
+        updatePetals(move, camera, frustum);
+      }
       for (const b of beams) {
+        b.visible = !lowPower;
+        if (lowPower) continue;
         const u = b.userData;
         b.rotation.set(Math.sin(time * 0.12 + u.phase) * u.tilt, 0, Math.cos(time * 0.09 + u.phase) * u.tilt);
       }

@@ -15,6 +15,7 @@
 //     спутниковая антенна на поворотной опоре, либо вертикальная вывеска.
 
 import * as THREE from '../3d/vendor/three.module.js';
+import { partitionColumnMesh } from './visibility.js';
 import { INK, JP_FONT, ANISOTROPY, buildSign, chapterJp, seeded } from './signage.js';
 
 /**
@@ -603,6 +604,7 @@ export function buildColumn({ top, bottom, branches }) {
     });
   }
   group.add(clamps);
+  const vertical = [bolts, panels, screws, tags, clamps];
 
   // ── Каркас: четыре стойки и X-раскосы по граням между фланцами. Раскос —
   // дуга по цилиндру стоек, а не хорда: хорда прошла бы сквозь шахту ──
@@ -638,6 +640,7 @@ export function buildColumn({ top, bottom, branches }) {
         }
       });
       group.add(braces);
+      vertical.push(braces);
     }
     // Косынки: пластины на стойке там, где сходятся раскосы
     const gussets = new THREE.InstancedMesh(new THREE.BoxGeometry(0.14, 0.14, 0.03), steel, cells.length * 8);
@@ -652,6 +655,7 @@ export function buildColumn({ top, bottom, branches }) {
       }
     });
     group.add(gussets);
+    vertical.push(gussets);
   }
 
   // ── Шкала делений: на каждом третьем фланце, неподвижная — гравировка на
@@ -1006,8 +1010,10 @@ export function buildColumn({ top, bottom, branches }) {
     return x - Math.floor(x);
   };
   const arrive = new Map();
+  const cullers = vertical.map(partitionColumnMesh);
   return {
     group,
+    cull(frustum) { for (const cull of cullers) cull(frustum); },
     /** surge: { y, strength } — волна сигнала на высоте камеры; focus — глава в фокусе. */
     update(t, color, surge) {
       signal.uTime.value = t;

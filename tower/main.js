@@ -156,7 +156,12 @@ export function mountSignal(canvas, view, slides, { onSettle, onLeave, onDrift }
   const sizeWatch = new ResizeObserver(entries => {
     for (const entry of entries) {
       const card = cards.find(c => c.el === entry.target);
-      if (card) card.measured = false;
+      const box = entry.borderBoxSize?.[0];
+      if (!card || card.el.hidden) continue;
+      if (!box || Math.round(box.inlineSize) !== card.width || Math.round(box.blockSize) !== card.height) {
+        card.measured = false;
+        requestFrame();
+      }
     }
   });
   const cards = slides.map((slide, i) => {
@@ -304,8 +309,12 @@ export function mountSignal(canvas, view, slides, { onSettle, onLeave, onDrift }
   }
   /** Поставить проектор под нижний край карточки — по её реальной высоте. */
   function placeProjector(c) {
-    const w = c.el.offsetWidth * scale;
-    const h = c.el.offsetHeight * scale;
+    c.width = c.el.offsetWidth;
+    c.height = c.el.offsetHeight;
+    c.fit = Math.max(1, c.height / maxH);
+    c.measured = true;
+    const w = c.width * scale;
+    const h = c.height * scale;
     const gap = 0.5;
     const p = c.projector;
     const len = w * 0.72;
@@ -317,6 +326,7 @@ export function mountSignal(canvas, view, slides, { onSettle, onLeave, onDrift }
     const fm = new THREE.Matrix4();
     for (let i = 0; i < p.fins.count; i++) p.fins.setMatrixAt(i, fm.makeTranslation(-len / 2 + (i + 0.5) * (len / p.fins.count), 0, 0));
     p.fins.instanceMatrix.needsUpdate = true;
+    p.fins.computeBoundingSphere();
     p.lens.scale.x = w * 0.68;
     p.lens.material.uniforms.uLength.value = w * 0.68;
     p.fan.scale.set(w, gap, 1);
@@ -349,8 +359,8 @@ export function mountSignal(canvas, view, slides, { onSettle, onLeave, onDrift }
   scene.add(column.group);
 
   // ── Город и логотип ──
-  // Пока модель грузится, сцена уже живёт: заглушка с тем же интерфейсом
-  let city = { update() {}, setCalm() {}, lowPower() {} };
+  // При ошибке загрузки город пропускаем, башня и слайды остаются.
+  let city = { update() {}, setCalm() {} };
   // Воздух города: сакура, дымка, транспорт, прожекторы (atmos.js)
   const atmos = createAtmosphere(scene, {
     top: SPIRAL.top + 12, bottom: SPIRAL.top - last * SPIRAL.spacing - 14,
@@ -359,7 +369,9 @@ export function mountSignal(canvas, view, slides, { onSettle, onLeave, onDrift }
   atmos.placeSteam();
   // Большие экраны города: ролики о платформе на холстах (screens.js)
   const screens = createScreens({ reduced: reducedMotion });
-  const ready = loadCity(scene, screens).then(model => {
+  const propsReady = loadProps().then(props => atmos.setProps(props),
+    error => console.error('[tower] props.glb failed to load', error));
+  const cityReady = loadCity(scene, screens).then(model => {
     city = model;
     // Консоли башни и спираль карточек должны совпадать: расхождение — значит
     // scene_spec.json и SPIRAL разъехались, модель пересобрана не с теми числами
@@ -367,12 +379,6 @@ export function mountSignal(canvas, view, slides, { onSettle, onLeave, onDrift }
     const logoOff = model.logo ? Math.abs(model.logo.y - LOGO_Y) : 0;
     if (logoOff > 0.05) console.warn(`[tower] logo anchor differs from LOGO_Y by ${logoOff.toFixed(2)}`);
     if (model.mounts.length < cards.length || off > 0.05) console.warn(`[tower] slide mounts differ from SPIRAL by ${off.toFixed(2)} (x${CITY_SCALE} m)`);
-    if (lowPower) city.lowPower();
-    // Машины и лепестки — после города: им нужна та же сцена, а сайт без них живёт
-    loadProps().then(props => {
-      atmos.setProps(props);
-      if (lowPower) atmos.lowPower();
-    }, error => console.error('[tower] props.glb failed to load', error));
   }, error => {
     console.error('[tower] city.glb failed to load', error);
     return 'Город не загрузился — слайды без него';
@@ -399,14 +405,23 @@ export function mountSignal(canvas, view, slides, { onSettle, onLeave, onDrift }
   let scale = 0.01;   // единиц мира на пиксель вёрстки
   let focusShift = 0; // на сколько пикселей карточка в фокусе правее центра экрана
   const side = new THREE.Vector3();
-  let maxDpr = Math.min(devicePixelRatio, 1.5);
+  // Меняем только буфер WebGL. Раскладка текста и размеры проекторов
+  // зависят от CSS-пикселей, изменение качества их не затрагивает.
+  const scales = [1, 0.84, 0.7, 0.57];
+  let quality = 0;
+  function sizeBuffer(w, h) {
+    const pixels = isSmall() ? 1200000 : 1920 * 1080;
+    const dpr = Math.min(devicePixelRatio, isSmall() ? 1.25 : 1.5, Math.sqrt(pixels / (w * h)));
+    const floor = Math.min(dpr, 0.7, Math.sqrt(800000 / (w * h)));
+    const ratio = Math.max(floor, dpr * scales[quality]);
+    renderer.setDrawingBufferSize(w, h, ratio);
+    post.resize(w, h);
+  }
   let maxH = 1;       // высота кадра под карточку, px
   function resize() {
-    const w = innerWidth;
-    const h = innerHeight;
-    renderer.setPixelRatio(Math.min(maxDpr, isSmall() ? 1.25 : 1.5));
-    renderer.setSize(w, h, false);
-    post.resize(w, h, renderer.getPixelRatio());
+    const w = Math.max(1, innerWidth);
+    const h = Math.max(1, innerHeight);
+    sizeBuffer(w, h);
     camera.aspect = w / h;
     camera.fov = isSmall() ? 50 : 40;
     camera.updateProjectionMatrix();
@@ -430,7 +445,7 @@ export function mountSignal(canvas, view, slides, { onSettle, onLeave, onDrift }
     view.style.setProperty('--card-max-h', `${maxH * (isSmall() ? MAX_FIT.small : MAX_FIT.wide)}px`);
     for (const c of cards) { c.anchor.scale.setScalar(scale); c.measured = false; }
   }
-  addEventListener('resize', resize);
+  addEventListener('resize', () => { resize(); requestFrame(); });
   resize();
 
   // Расстояние, на котором пиксель карточки равен пикселю экрана: текст чёткий,
@@ -448,8 +463,28 @@ export function mountSignal(canvas, view, slides, { onSettle, onLeave, onDrift }
   let velocity = 0;
   let settled = null; // индекс карточки, у которой камера стоит
   let moving = false;
-  let slowFrames = 0;
-  let lowPower = false;
+  // Окна примерно по секунде. Короткий всплеск при открытии главы
+  // не понижает качество, восстановление медленнее и только на стоянке.
+  let sampleTime = 0, frames = 0, misses = 0, stable = 0;
+  function adapt(dt) {
+    if (dt <= 0) return;
+    frames++;
+    // Учитываем число пропущенных интервалов при цели 60 Гц. Две
+    // паузы по 100 мс важнее пары кадров по 33 мс, но одиночный выброс
+    // не должен сам переводить сцену в минимальное качество.
+    sampleTime += Math.min(dt, 0.1);
+    if (dt > 0.021) misses += Math.min(5, Math.max(1, Math.round(dt * 60) - 1));
+    if (sampleTime < 0.75) return;
+    const previous = quality;
+    if (misses > frames * 0.15) {
+      quality = Math.min(quality + (misses > frames * 0.4 ? 2 : 1), scales.length - 1);
+      stable = 0;
+    } else if (misses <= 1 && !tween && overviewMix === 0) {
+      if (++stable >= 12) { quality = Math.max(0, quality - 1); stable = 0; }
+    } else stable = 0;
+    frames = misses = sampleTime = 0;
+    if (quality !== previous) sizeBuffer(innerWidth, innerHeight);
+  }
   let revealed = false;   // загрузочный экран ушёл — пора собирать знак
   let revealAt = null;
   const eye = new THREE.Vector3();
@@ -499,20 +534,33 @@ export function mountSignal(canvas, view, slides, { onSettle, onLeave, onDrift }
   }
 
   const timer = new THREE.Timer();
+  timer.connect(document);
+  let t = 0;
+  const clip = new THREE.Matrix4();
+  const frustum = new THREE.Frustum();
+  // Без движения достаточно одного кадра после навигации или переразметки.
+  let pending = false;
+  function requestFrame() {
+    if (!revealed || pending) return;
+    pending = true;
+    requestAnimationFrame(frame);
+  }
   function frame(now) {
+    pending = false;
     timer.update(now);
-    const dt = Math.min(timer.getDelta(), 0.05);
-    const t = timer.getElapsed();
+    const elapsed = timer.getDelta();
+    // После паузы браузера не перескакиваем через несколько этажей
+    // за один кадр. Реальный интервал нужен только для оценки нагрузки.
+    const dt = Math.max(0, Math.min(elapsed, 0.05));
+    t += dt;
 
-    // Пружина в два полушага — устойчиво и на просевшем кадре; у цели — точно
-    // в цель, чтобы карточка встала 1:1
     // Переход: позиция — функция времени; в конце — точно в цель, чтобы
     // карточка встала 1:1
     const before = progress;
     if (tween) {
       if (tween.start === null) tween.start = t;
       const u = Math.min(1, (t - tween.start) / tween.duration);
-      progress = tween.at(u);
+      progress = THREE.MathUtils.clamp(tween.at(u), -1, last);
       if (u >= 1) { progress = tween.to; tween = null; }
     }
     velocity = dt > 0 ? (progress - before) / dt : 0;
@@ -522,11 +570,7 @@ export function mountSignal(canvas, view, slides, { onSettle, onLeave, onDrift }
     const nowMoving = progress !== target;
     if (nowMoving !== moving) { moving = nowMoving; view.classList.toggle('is-moving', moving); }
 
-    // Просел кадр надолго — снижаем плотность пикселей WebGL
-    slowFrames = dt > 1 / 40 ? slowFrames + 1 : Math.max(0, slowFrames - 1);
-    if (slowFrames > 45 && maxDpr > 1) { maxDpr = 1; slowFrames = 0; resize(); }
-    // Не помогло — город в экономном режиме: без ореолов и потока машин
-    else if (slowFrames > 45 && !lowPower) { lowPower = true; city.lowPower(); atmos.lowPower(); screens.lowPower(); }
+    if (!reducedMotion && revealAt !== null && t - revealAt > 2.6) adapt(elapsed);
 
     // ── Камера ──
     if (progress >= 0) {
@@ -562,27 +606,45 @@ export function mountSignal(canvas, view, slides, { onSettle, onLeave, onDrift }
     const bank = reducedMotion ? 0 : THREE.MathUtils.clamp(-velocity * 0.03, -0.05, 0.05) * (1 - overviewMix);
     camera.rotateZ(bank);
 
-    // ── Фокус: слайд оживает, когда карточка почти встала, — анимация
-    // слайда начинается в такт с посадкой, а не после паузы ──
-    const now0 = !overview && overviewMix === 0 && Number.isInteger(target) && Math.abs(target - progress) < 0.08 ? target : null;
-    if (now0 !== settled) {
-      if (settled !== null) onLeave?.(settled);
-      settled = now0;
-      if (settled !== null) onSettle?.(settled);
-    }
-
     // ── Карточки: в фокусе — целиком, соседи — полупрозрачные, дальние скрыты ──
     for (let i = 0; i < cards.length; i++) {
       const c = cards[i];
       const d = Math.abs(i - progress);
       const hidden = d > (overviewMix > 0 ? 4.5 : 1.7);
       if (c.el.hidden !== hidden) c.el.hidden = hidden;
-      c.projector.slab.visible = !hidden && c.measured;
-      if (hidden) continue;
-      // Высоту меряем, когда карточка впервые видна (скрытая — display: none)
-      if (!c.measured) { c.fit = Math.max(1, c.el.offsetHeight / maxH); c.measured = true; placeProjector(c); }
+      c.projector.group.visible = c.projector.slab.visible = !hidden;
+    }
+
+    // ── Фокус: слайд оживает, когда карточка почти встала, — анимация
+    // слайда начинается в такт с посадкой, а не после паузы ──
+    const now0 = !overview && overviewMix === 0 && Number.isInteger(target) && Math.abs(target - progress) < 0.08 ? target : null;
+    if (now0 !== settled) {
+      if (settled !== null) {
+        cards[settled]?.el.classList.remove('is-focus');
+        onLeave?.(settled);
+      }
+      settled = now0;
+      if (settled !== null) {
+        cards[settled]?.el.classList.add('is-focus');
+        onSettle?.(settled);
+      }
+    }
+
+    // Сначала показываем все нужные карточки, затем читаем размеры за
+    // один проход layout. Стекло пересобираем только при изменении размера.
+    for (const c of cards) {
+      if (!c.el.hidden && !c.measured) placeProjector(c);
+    }
+    for (let i = 0; i < cards.length; i++) {
+      const c = cards[i];
+      const d = Math.abs(i - progress);
+      if (c.el.hidden) continue;
       // Высота может смениться, когда слайд ожил (раскладка сцены) — камера
       // доезжает до новой дистанции плавно, а у цели встаёт точно
+      if (reducedMotion && c.fit !== c.shownFit) {
+        c.shownFit = c.fit;
+        requestFrame();  // cardPose учтёт окончательный размер
+      }
       c.shownFit += (c.fit - c.shownFit) * (1 - Math.exp(-dt * 6));
       if (Math.abs(c.fit - c.shownFit) < 0.0005) c.shownFit = c.fit;
       // На облёте карточки бледнеют — ствол между ними виден; у посадки
@@ -593,8 +655,6 @@ export function mountSignal(canvas, view, slides, { onSettle, onLeave, onDrift }
       c.projector.fan.material.uniforms.uFade.value = +opacity;
       c.projector.lens.material.uniforms.uFade.value = +opacity;
       for (const mat of c.projector.slab.material) mat.opacity = 0.55 * +opacity;
-      const focus = i === settled;
-      if (c.el.classList.contains('is-focus') !== focus) c.el.classList.toggle('is-focus', focus);
     }
 
     const clamped = Math.max(0, progress);
@@ -620,17 +680,17 @@ export function mountSignal(canvas, view, slides, { onSettle, onLeave, onDrift }
     // Логотип покачивается и чуть следит за курсором — но только после стыка с вступлением
     logo.update(reducedMotion ? 0 : t, revealAt === null ? null : t - revealAt, pointer);
 
-    city.update(reducedMotion ? 0 : t);
-    screens.update(t);
-    atmos.update(t, dt, camera);
     fanUniforms.uTime.value = reducedMotion ? 0 : t;
 
     // Оптика: лёгкое расхождение каналов у краёв кадра на скорости облёта
     post.uniforms.uTime.value = reducedMotion ? 0 : t;
     post.uniforms.uAberration.value += (Math.min(1, Math.abs(velocity) * 0.9) - post.uniforms.uAberration.value) * (1 - Math.exp(-dt * 9.75));
     // Камера стоит у карточки — карточка в плоском слое, текст чёткий
-    const still = settled !== null && settled >= 0 && progress === target && cards[settled].shownFit === cards[settled].fit;
-    layer.render(camera, still ? { el: cards[settled].el, scale: 1 / cards[settled].fit, dx: focusShift } : null);
+    const active = cards[settled];
+    const still = active && progress === target && active.shownFit === active.fit;
+    layer.render(camera, still ? {
+      el: active.el, width: active.width, height: active.height, scale: 1 / active.fit, dx: focusShift,
+    } : null);
 
     // ── Облёт на стоянке: только для 3D-города. Карточка уже в плоском слое и
     // не двигается; камера медленно обходит точку фокуса по дуге и следует
@@ -655,10 +715,61 @@ export function mountSignal(canvas, view, slides, { onSettle, onLeave, onDrift }
     } else {
       onDrift?.({ x: 0, y: 0 });
     }
-    post.render(scene, camera);
-    requestAnimationFrame(frame);
+    // Те же границы кадра для города и частиц, уже с учётом параллакса.
+    camera.updateMatrixWorld();
+    frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    const lowPower = quality >= 2;
+    const minimal = quality === scales.length - 1;
+    post.uniforms.uLowPower.value = lowPower;
+    column.cull(frustum);
+    city.update(reducedMotion ? 0 : t, frustum, lowPower);
+    if (!minimal && Math.abs(velocity) < 2) screens.update(t, lowPower);
+    atmos.update(t, dt, camera, frustum, lowPower);
+    // Если и облегчённая оптика не укладывается в бюджет, сохраняем
+    // движение камеры и сам город, пропуская копию и обработку кадра.
+    if (minimal) renderer.render(scene, camera);
+    else post.render(scene, camera);
+    if (!reducedMotion) requestFrame();
   }
-  requestAnimationFrame(frame);
+
+  // compile не гарантирует загрузку текстур и привязку программ на GPU.
+  // Один проход по всей башне под заставкой прогревает также те материалы,
+  // которые впервые понадобятся только при спуске. Закрашиваем один пиксель.
+  function warmup() {
+    const culled = [];
+    scene.traverse(object => {
+      if (object.frustumCulled) {
+        culled.push(object);
+        object.frustumCulled = false;
+      }
+    });
+    const all = { intersectsBox: () => true };
+    column.cull(all);
+    city.update(0, all, false);
+    renderer.setScissor(0, 0, 1, 1);
+    renderer.setScissorTest(true);
+    try {
+      renderer.render(scene, camera);
+    } finally {
+      renderer.setScissorTest(false);
+      for (const object of culled) object.frustumCulled = true;
+    }
+  }
+
+  const ready = Promise.all([cityReady, propsReady]).then(async ([note]) => {
+    // Под шторкой все главы ещё участвуют в вёрстке. Снимаем размеры
+    // сразу, чтобы первый длинный перелёт не создавал геометрию на ходу.
+    for (const c of cards) {
+      placeProjector(c);
+      c.shownFit = c.fit;
+    }
+    if (renderer.extensions.has('KHR_parallel_shader_compile')) await renderer.compileAsync(scene, camera);
+    else renderer.compile(scene, camera);
+    warmup();
+    timer.reset();
+    frame(performance.now());
+    return note;
+  });
 
   return {
     /** −1 — логотип, 0..last — карточки. */
@@ -666,7 +777,7 @@ export function mountSignal(canvas, view, slides, { onSettle, onLeave, onDrift }
       const next = Math.max(-1, Math.min(last, value));
       if (next === target) return;
       target = next;
-      if (reducedMotion) { progress = next; tween = null; return; }
+      if (reducedMotion) { progress = next; tween = null; requestFrame(); return; }
       // Спокойный шаг к соседней карточке — с замедлением у ствола; на ходу,
       // через меню и от логотипа — напрямую, с сохранением текущей скорости
       const from = progress;
@@ -679,9 +790,14 @@ export function mountSignal(canvas, view, slides, { onSettle, onLeave, onDrift }
     },
     get target() { return target; },
     /** Общий план спирали — или обратно к карточке. */
-    setOverview(on) { overview = on; },
+    setOverview(on) { overview = on; requestFrame(); },
     /** Загрузочный экран ушёл: логотип собирается на глазах у зрителя. */
-    reveal() { revealed = true; },
+    reveal() {
+      if (revealed) return;
+      revealed = true;
+      timer.reset();
+      requestFrame();
+    },
     /** Пластина логотипа на экране: центр и сторона в px — сюда садится знак вступления. */
     logoRect,
     count: slides.length,

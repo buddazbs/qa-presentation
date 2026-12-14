@@ -72,6 +72,9 @@ html, body { height: 100%; overflow: hidden; scroll-snap-type: none; background:
    верхнего угла, соседи на это время скрыты */
 .deck3d.is-flat .css3d__item { transform-origin: 0 0; }
 .deck3d.is-flat .css3d__item:not(.is-focus) { visibility: hidden; }
+/* У коллекций десятки отдельных запросов. Пока карточка не активна,
+   браузеру не нужны слои для анимации каждого из них. */
+.card3d:not(.is-focus) .collapse-stage .chip { will-change: auto; }
 
 /* Карточка — панель оборудования: стальной кант 1px, скошенный угол, тёмное
    стекло внутри. Акцент — только уголки-скобы и метка главы */
@@ -527,17 +530,21 @@ html, body { height: 100%; overflow: hidden; scroll-snap-type: none; background:
 .card3d {
   --tower-neon: #ff2bbf;
   background: linear-gradient(180deg, var(--sg-accent), rgba(47, 216, 255, 0.35) 30%, rgba(255, 43, 191, 0.35) 70%, var(--tower-neon));
-  transition: filter var(--sg-fast) var(--sg-ease-out);
 }
-.card3d.is-focus { animation: towerIgnite 0.7s steps(1, end) both; }
+/* Мигает один полупрозрачный слой. Фильтр яркости всей карточки
+   заставлял композитор сводить текст, видео и тени в отдельную текстуру. */
+.card3d.is-focus::before {
+  content: ''; position: absolute; inset: 0; z-index: 1;
+  pointer-events: none; background: #000; opacity: 0;
+  animation: towerIgnite 0.7s steps(1, end);
+}
 @keyframes towerIgnite {
-  0%, 18%, 34% { filter: brightness(0.7); }
-  12%, 26%, 100% { filter: none; }
+  0%, 18%, 34% { opacity: 0.3; }
+  12%, 26%, 100% { opacity: 0; }
 }
 .card3d__hud::after {
   content: ''; position: absolute; inset: 0;
   background: repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.022) 0 1px, transparent 1px 3px);
-  mix-blend-mode: screen;
 }
 /* Адрес экрана — табличка на раме: моноширинный, с меткой маджентой */
 .hud__path { color: var(--sg-dim, var(--sg-faint)); text-transform: uppercase; letter-spacing: 0.18em; }
@@ -546,5 +553,5 @@ html, body { height: 100%; overflow: hidden; scroll-snap-type: none; background:
   background: var(--tower-neon); box-shadow: 0 0 0.5rem var(--tower-neon);
 }
 @media (prefers-reduced-motion: reduce) {
-  .card3d.is-focus { animation: none; }
+  .card3d.is-focus::before { animation: none; }
 }
